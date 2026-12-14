@@ -13,6 +13,7 @@ import {
 	catalogPort,
 	configuredServers,
 	managerPort,
+	declaredTools,
 	serverOfTool,
 	toolPrefix,
 	toolsOf,
@@ -313,7 +314,10 @@ export function apply(ctx: PluginContext): void {
 
 	ctx.effect?.(() => {
 		const offCreated = ctx.on('agent/created', (payload: { agent?: AgentLike }) => {
-			if (payload?.agent !== undefined) track(payload.agent)
+			if (payload?.agent !== undefined) {
+				track(payload.agent)
+				syncMetaTools(payload.agent)
+			}
 		})
 		disposers.push(offCreated)
 		return () => {
@@ -333,7 +337,13 @@ export function apply(ctx: PluginContext): void {
 	})
 
 	ctx.on('agent/disposed', (payload: { agent?: AgentLike }) => {
-		if (payload?.agent !== undefined) runtime.untrackAgent(payload.agent.id)
+		if (payload?.agent === undefined) return
+		runtime.untrackAgent(payload.agent.id)
+		const strip = metaHidden.get(payload.agent.id)
+		if (strip !== undefined) {
+			strip()
+			metaHidden.delete(payload.agent.id)
+		}
 	})
 
 	// Real tool usage resets the idle window and must not be stopped mid-call.
@@ -501,7 +511,7 @@ export function apply(ctx: PluginContext): void {
 			debug(`mounted private client for ${server}`)
 			const tools = (): MountedTool[] => {
 				try {
-					const schemas: readonly ToolSchemaLike[] = ctx.tools.schemas?.(scopeKey) ?? []
+					const schemas: readonly ToolSchemaLike[] = declaredTools(ctx.tools, scopeKey)
 					return schemas
 						.filter(schema => schema.name.startsWith(toolPrefix(server)))
 						.map(schema => ({
@@ -682,6 +692,7 @@ export function apply(ctx: PluginContext): void {
 			void syncProfile().then(() => {
 				syncCatalog()
 				projectMounted()
+				for (const agent of ctx.agents.list()) syncMetaTools(agent)
 			})
 		},
 		syncProfile: async () => {
@@ -747,6 +758,41 @@ export function apply(ctx: PluginContext): void {
 	const routes = registerRoutes(backend, ctx.webServer as never)
 	disposers.push(routes)
 
+	/**
+	 * Names of the meta tools this plugin offers.
+	 *
+	 * DSH 0.3 dropped the per-registration `when` predicate, so a folder whose
+	 * preset allows nothing hides the meta tools through a per-agent
+	 * restriction instead: the model then sees no MCP tool at all, exactly as
+	 * it did when `when` decided the list.
+	 */
+	const META_TOOLS = ['mcp_servers', 'mcp_load', 'mcp_release'] as const
+	const metaHidden = new Map<string, Disposer>()
+
+	const syncMetaTools = (agent: AgentLike): void => {
+		const allowed = store === undefined ? 0 : policyFor(agent.id, cwdOf(agent.id)).servers.length
+		const current = metaHidden.get(agent.id)
+		if (allowed > 0) {
+			if (current !== undefined) {
+				current()
+				metaHidden.delete(agent.id)
+			}
+			return
+		}
+		if (current !== undefined) return
+		try {
+			const strip: Disposer = agent.ctx.tools.restrict({ deny: [...META_TOOLS] })
+			metaHidden.set(agent.id, strip)
+		} catch (error) {
+			debug(`hiding the meta tools failed: ${String(error)}`)
+		}
+	}
+
+	ctx.effect(() => () => {
+		for (const strip of metaHidden.values()) strip()
+		metaHidden.clear()
+	}, 'mcp-tool: meta tool visibility')
+
 	ctx.effect(() => {
 		let disposed = false
 		let toolsDispose: Disposer | undefined
@@ -785,9 +831,10 @@ export function apply(ctx: PluginContext): void {
 							.filter((record): record is ServerRecord => record !== undefined)
 						return promptText(cwd, resolution, servers)
 					},
-				})
-				await syncProfile()
-			} catch (error) {
+			})
+			await syncProfile()
+			for (const agent of ctx.agents.list()) syncMetaTools(agent)
+		} catch (error) {
 				storeError = error instanceof Error ? error.message : String(error)
 				debug(`registry failed to open: ${storeError}`)
 			}
@@ -813,4 +860,3 @@ export function apply(ctx: PluginContext): void {
 		}
 	}, 'mcp-tool: runtime')
 }
-

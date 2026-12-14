@@ -78,7 +78,7 @@ export function configuredServers(manager: McpManagerLike): ConfiguredServer[] |
 		.map(([name, entry]) => ({ name, entry }))
 }
 
-/** A tool definition as `ctx.tools.definitions()` returns it. */
+/** A tool definition as the tool registry reports it. */
 export interface ToolDefinitionLike {
 	readonly name: string
 	readonly description?: string
@@ -96,7 +96,10 @@ export type ToolGuardLike = (execution: { readonly name: string; readonly agent?
 
 /** The slice of `ctx.tools` this plugin uses. */
 export interface ToolsLike {
-	definitions(scope?: unknown): readonly ToolDefinitionLike[]
+	/** DSH 0.3: every entry the root a scope selects declares. */
+	getAll?(scope?: unknown): readonly ToolDefinitionLike[]
+	/** DSH 0.2 name of `getAll`. */
+	definitions?(scope?: unknown): readonly ToolDefinitionLike[]
 	register(definition: never | object, options?: { when?: (context: ActivationContext) => boolean | Promise<boolean> }): Disposer
 	restrict(filter: ToolRestrictionLike): Disposer
 	/** Refuses an execution before it runs; the returned text becomes the error. */
@@ -105,6 +108,24 @@ export interface ToolsLike {
 	schemas?(scope?: unknown, toolSet?: unknown): readonly ToolSchemaLike[]
 	/** One tool definition by name, resolved inside a scope. */
 	get?(name: string, scope?: unknown, toolSet?: unknown): ToolDefinitionLike | undefined
+}
+
+/**
+ * The tools a scope declares, whichever registry shape the host offers.
+ *
+ * DSH 0.2 exposed `definitions()`; 0.3 renamed it to `getAll()` and accepts a
+ * scope key. A scope without a selected root has nothing to declare, so a
+ * throw is treated as an empty list.
+ */
+export function declaredTools(tools: ToolsLike, scope?: unknown): readonly ToolDefinitionLike[] {
+	try {
+		if (typeof tools.getAll === 'function') return tools.getAll(scope)
+		if (typeof tools.definitions === 'function') return tools.definitions(scope)
+		if (typeof tools.schemas === 'function') return tools.schemas(scope)
+	} catch {
+		return []
+	}
+	return []
 }
 
 /** The schema part of a tool, as `ctx.tools.schemas()` reports it. */
@@ -266,8 +287,7 @@ export function managerPort(manager: McpManagerLike): ManagerPort {
 /** Reads one server's currently registered tools from the global catalog. */
 export function toolsOf(tools: ToolsLike, server: string): ToolInfo[] {
 	const prefix = toolPrefix(server)
-	return tools
-		.definitions()
+	return declaredTools(tools)
 		.filter(definition => definition.name.startsWith(prefix))
 		.map(definition => {
 			const info: ToolInfo = { name: definition.name }
