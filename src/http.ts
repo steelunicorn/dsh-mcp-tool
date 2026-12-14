@@ -210,11 +210,19 @@ export function registerRoutes(backend: GuiBackend, webServer: {
 		kind: 'prefix'
 		path: string
 		handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+		/**
+		 * DSH 0.3 defaults a route to `required`, which refuses the page served
+		 * from the application scheme (`dsh-app://app`). The plugin answers
+		 * anonymous requests itself: every mutation needs the JSON content type
+		 * and the `x-dsh-mcp-tool` header, and the listener is loopback only.
+		 */
+		auth?: 'anonymous' | 'required' | 'deny'
 	}): () => void
 }): () => void {
 	return webServer.register({
 		kind: 'prefix',
 		path: ROUTE_PREFIX,
+		auth: 'anonymous',
 		async handler(req, res) {
 			try {
 				// The host's own fence comes first: it rejects requests that did not

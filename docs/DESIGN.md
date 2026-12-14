@@ -226,19 +226,22 @@ DSH все lazy-серверы снова неактивны, eager подним
 
 ## 5. Интерфейс
 
-Канал host → client: свой `ctx.webServer.register({ kind: 'prefix', path: '/dsh-mcp-tool' })`
+Канал host → client: свой
+`ctx.webServer.register({ kind: 'prefix', path: '/dsh-mcp-tool', auth: 'anonymous' })`
 плюс `fetch` из клиента; живые статусы страница получает опросом `/state` раз в 3 секунды.
 
 Роуты: `GET /state`, `GET /workspaces`, `GET /folder-exists`, `POST /server`,
 `/server/delete`, `/preset`, `/preset/delete`, `/folder`, `/folder/delete`, `/settings`,
 `/activate`, `/profile/enabled`.
 
-Доступ: каждый запрос сначала уходит в штатную проверку хоста —
-`ctx.connection.requestRejection(req)`; если она отвечает `401` (нет браузерного токена)
-или `403` (чужой Host/Origin), роут отдаёт JSON `{ ok: false, code: 'UNAUTHORIZED' |
-'FORBIDDEN' }` и не касается реестра. Вторым эшелоном все мутации требуют заголовок
-`x-dsh-mcp-tool: 1` и `content-type: application/json`: plugin-роуты идут мимо cookie-гейта,
-иначе cross-site form-POST мог бы зарегистрировать сервер с произвольной командой.
+Доступ: маршрут объявлен `auth: 'anonymous'`, потому что приложение отдаёт страницу
+по собственной схеме (`dsh-app://app`) и cookie-проверка хоста такую страницу не
+пропускает: без этого поля DSH 0.3 отвечает `401 unauthorized` на каждый запрос.
+Вместо cookie-проверки плагин проверяет запрос сам: все мутации требуют заголовок
+`x-dsh-mcp-tool: 1` и `content-type: application/json`, иначе cross-site form-POST
+мог бы зарегистрировать сервер с произвольной командой; слушает плагин только loopback.
+Если хост предлагает собственный шов проверки (`GuiBackend.requestRejection`),
+он вызывается первым и отдаёт `{ ok: false, code: 'UNAUTHORIZED' | 'FORBIDDEN' }`.
 
 - **Секция Settings** (`settings.section` + `settings.section.icon`, id `mcp-tool`) —
   основное место настройки. Раскладка — колонка: статичная шапка (подпись, глобальный

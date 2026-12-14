@@ -70,6 +70,10 @@ function harness(overrides = {}) {
 	assert.equal(routes.length, 1)
 	assert.equal(routes[0].kind, 'prefix')
 	assert.equal(routes[0].path, ROUTE_PREFIX)
+	// DSH 0.3 refuses a route that leaves `auth` unset when the page runs under
+	// the application scheme, so the plugin declares itself anonymous and keeps
+	// its own header fence.
+	assert.equal(routes[0].auth, 'anonymous')
 	return { route: routes[0], calls, store }
 }
 
